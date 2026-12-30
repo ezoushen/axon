@@ -58,6 +58,7 @@ run_test_suite "Port Manager Tests" "test-port-manager.sh"
 run_test_suite "Deployment Flow Tests" "test-deployment-flow.sh"
 run_test_suite "Sync Command Tests" "test-sync-command.sh"
 run_test_suite "Extra Services Tests" "test-extra-services.sh"
+run_test_suite "Container Log Tests" "test-logs.sh"
 run_test_suite "Global Lock Tests" "test-global-lock.sh"
 
 # Summary

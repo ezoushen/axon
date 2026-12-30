@@ -267,40 +267,52 @@ test_reap_filter_empty_input() {
 }
 
 # ------------------------------------------------------------------
-# pick_latest_container: choose target from a container list (stdin)
-# Args: env_filter (product-env), service ("" = main)
+# Exact container selection across Docker releases
 # ------------------------------------------------------------------
-test_pick_latest_main_excludes_sidecars() {
-    local list="goodtogo-production-1699999999
-goodtogo-production-1700000000
-goodtogo-production-svc-scheduler-1700000000"
-    local out
-    out=$(printf '%s\n' "$list" | pick_latest_container "goodtogo-production" "")
-    assert_equals "goodtogo-production-1700000000" "$out" "default picks latest MAIN, not sidecar"
-}
-
-test_pick_latest_named_sidecar() {
+test_select_named_sidecar() {
     local list="goodtogo-production-1700000000
 goodtogo-production-svc-scheduler-1699999999
 goodtogo-production-svc-scheduler-1700000000
+goodtogo-production-svc-scheduler-slow-1700000001
 goodtogo-production-svc-worker-1700000000"
     local out
-    out=$(printf '%s\n' "$list" | pick_latest_container "goodtogo-production" "scheduler")
-    assert_equals "goodtogo-production-svc-scheduler-1700000000" "$out" "service arg picks latest matching sidecar"
+    out=$(printf '%s\n' "$list" | select_log_containers goodtogo production "scheduler")
+    assert_equals "goodtogo-production-svc-scheduler-1700000000
+goodtogo-production-svc-scheduler-1699999999" "$out" "only the named service, newest first"
 }
 
-test_pick_latest_empty_list() {
+test_select_empty_list() {
     local out
-    out=$(printf '' | pick_latest_container "goodtogo-production" "")
+    out=$(printf '' | select_log_containers goodtogo production "")
     assert_equals "" "$out" "empty list yields empty selection without error"
 }
 
-test_pick_latest_unknown_service() {
+test_select_unknown_service() {
     local list="goodtogo-production-1700000000
 goodtogo-production-svc-scheduler-1700000000"
     local out
-    out=$(printf '%s\n' "$list" | pick_latest_container "goodtogo-production" "nonexistent")
+    out=$(printf '%s\n' "$list" | select_log_containers goodtogo production "nonexistent")
     assert_equals "" "$out" "unknown service yields empty selection (drives the not-found path)"
+}
+
+test_select_log_containers_returns_full_series() {
+    local list="goodtogo-production-1700000000
+goodtogo-staging-1700000001
+goodtogo-production-1699999999
+goodtogo-production-svc-scheduler-1700000000"
+    local out
+    out=$(printf '%s\n' "$list" | select_log_containers goodtogo production "" | tr '\n' ' ')
+    assert_equals "goodtogo-production-1700000000 goodtogo-production-1699999999 " "$out" "environment logs include its full main-container series newest first"
+}
+
+test_select_log_containers_all_environments() {
+    local list="goodtogo-preview-1700000005
+goodtogo-production-1700000002
+goodtogo-staging-1700000001
+goodtogo-production-svc-scheduler-1700000000"
+    local out
+    out=$(printf '%s\n' "$list" | select_log_containers goodtogo "production staging" "" | tr '\n' ' ')
+    assert_equals "goodtogo-production-1700000002 goodtogo-staging-1700000001 " "$out" "--all logs include main containers from every environment newest first"
 }
 
 # ------------------------------------------------------------------
@@ -359,10 +371,11 @@ run_test "validate rejects forbidden keys" test_validate_rejects_forbidden_keys
 echo ""
 echo -e "${BLUE}Testing log target selection...${NC}"
 echo ""
-run_test "pick latest main excludes sidecars" test_pick_latest_main_excludes_sidecars
-run_test "pick latest named sidecar" test_pick_latest_named_sidecar
-run_test "pick latest empty list" test_pick_latest_empty_list
-run_test "pick latest unknown service" test_pick_latest_unknown_service
+run_test "select named sidecar" test_select_named_sidecar
+run_test "select empty list" test_select_empty_list
+run_test "select unknown service" test_select_unknown_service
+run_test "select full environment log series" test_select_log_containers_returns_full_series
+run_test "select logs from all environments" test_select_log_containers_all_environments
 
 echo ""
 echo -e "${BLUE}Testing deploy orchestration wiring...${NC}"

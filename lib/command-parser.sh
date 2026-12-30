@@ -9,7 +9,7 @@
 AXON_VALID_COMMANDS="build push deploy run build-and-push status logs restart sync health install uninstall delete config context env"
 
 # Commands that require environment argument (delete is optional with --all)
-AXON_ENV_REQUIRED_COMMANDS="build push deploy run build-and-push logs restart sync"
+AXON_ENV_REQUIRED_COMMANDS="build push deploy run build-and-push restart sync"
 
 # Show main help
 show_help() {
@@ -228,9 +228,11 @@ EOF
             ;;
         logs)
             cat <<EOF
-Usage: axon logs <environment|--all> [options]
+Usage: axon logs <environment> [service] [options]
+       axon logs --all [options]
 
-View container logs for a specific environment or all environments.
+View all matching main containers or a named Docker sidecar. Each container
+has its own line limit. Follow mode labels concurrent streams by container.
 
 OPTIONS:
   -c, --config FILE      Config file (default: axon.config.yml)
@@ -242,11 +244,12 @@ OPTIONS:
 
 EXAMPLES:
   axon logs production
+  axon logs production scheduler    # All retained scheduler containers
   axon logs --all                   # View logs from all environments
   axon logs staging --follow
   axon logs production --lines 100
   axon logs staging --since "2024-01-01"
-  axon logs --all --lines 50        # Last 50 lines from each environment
+  axon logs --all --lines 50        # Last 50 lines per main container
 EOF
             ;;
         restart)

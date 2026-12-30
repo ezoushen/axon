@@ -287,6 +287,17 @@ axon <command> --help           # Command-specific options
 
 See [Quick Start](#quick-start) for complete workflow. All commands support `--help` for detailed usage.
 
+### Docker logs
+
+`axon logs production` shows each retained main container, newest first.
+Use `axon logs production scheduler` for one sidecar service or `axon logs --all`
+for main containers in all configured environments. The default limit is 50
+lines per container. Use `--lines` and `--since` to narrow the output.
+
+`--follow` (or `-f`) labels each line with its container name. It follows
+containers matched at startup. Restart the command to include a new rollout.
+Docker cannot return logs for containers that have already been removed.
+
 ## Requirements
 
 **System Server:** nginx, SSH access, sudo for nginx reload

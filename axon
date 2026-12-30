@@ -75,6 +75,12 @@ load_env_file() {
                 COMMAND|SCRIPT_DIR|DRY_RUN) continue ;;
             esac
 
+            if [ "$COMMAND" = logs ]; then
+                case "$key" in
+                    ENVIRONMENT|CONFIG_FILE|LOGS_ALL|LOG_SERVICE|FOLLOW|LINES|SINCE|LOG_TYPE) continue ;;
+                esac
+            fi
+
             # Export the variable
             if [ -n "$key" ]; then
                 export "$key=$value"
@@ -127,6 +133,7 @@ FOLLOW=false
 LINES=""
 SINCE=""
 LOG_TYPE=""
+LOG_SERVICE=""
 TIMEOUT=""
 STRICT=false
 INSTALL_TARGET=""
@@ -679,6 +686,9 @@ cmd_logs() {
         logs_args+=("--all")
     else
         logs_args+=("$ENVIRONMENT")
+        if [ -n "$LOG_SERVICE" ]; then
+            logs_args+=("$LOG_SERVICE")
+        fi
     fi
 
     if [ "$FOLLOW" = true ]; then
@@ -698,7 +708,10 @@ cmd_logs() {
     fi
 
     verbose "Calling logs.sh with args: ${logs_args[*]}"
-    execute "\"$SCRIPT_DIR/cmd/logs.sh\" ${logs_args[*]}"
+    dry_run "$SCRIPT_DIR/cmd/logs.sh ${logs_args[*]}"
+    if [ "$DRY_RUN" = false ]; then
+        exec "$SCRIPT_DIR/cmd/logs.sh" "${logs_args[@]}"
+    fi
 }
 
 # Restart command
@@ -928,7 +941,11 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -f|--force)
-            FORCE=true
+            if [ "$COMMAND" = logs ] && [ "$1" = -f ]; then
+                FOLLOW=true
+            else
+                FORCE=true
+            fi
             shift
             ;;
         --no-cache)
@@ -967,7 +984,7 @@ while [[ $# -gt 0 ]]; do
             INTERACTIVE=true
             shift
             ;;
-        -f|--file)
+        --file)
             OUTPUT_FILE="$2"
             shift 2
             ;;
@@ -1035,6 +1052,8 @@ while [[ $# -gt 0 ]]; do
                 # For other commands, it's the environment
                 if [ -z "$ENVIRONMENT" ]; then
                     ENVIRONMENT="$1"
+                elif [ "$COMMAND" = logs ] && [ -z "$LOG_SERVICE" ]; then
+                    LOG_SERVICE="$1"
                 else
                     echo -e "${RED}Error: Too many positional arguments${NC}"
                     echo "Run 'axon $COMMAND --help' for usage information"
@@ -1072,6 +1091,10 @@ case "$COMMAND" in
         fi
         ;;
     logs)
+        if [ "$LOGS_ALL" = true ] && [ -n "$ENVIRONMENT" ]; then
+            echo "Error: Cannot specify both --all and a specific environment" >&2
+            exit 1
+        fi
         if [ "$LOGS_ALL" = false ] && [ -z "$ENVIRONMENT" ]; then
             echo -e "${RED}Error: Environment parameter required for logs command (or use --all)${NC}"
             echo "Run 'axon logs --help' for usage information"

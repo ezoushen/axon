@@ -7,10 +7,7 @@ set -e
 
 # Colors
 RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
-CYAN='\033[0;36m'
 NC='\033[0m'
 
 # Script directory
@@ -82,7 +79,7 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         -h|--help)
-            echo "Usage: $0 <environment|--all> [service] [OPTIONS]"
+            echo "Usage: $0 <environment> [service] [OPTIONS] or $0 --all [OPTIONS]"
             echo ""
             echo "View container logs for a specific environment or all environments."
             echo ""
@@ -100,13 +97,13 @@ while [[ $# -gt 0 ]]; do
             echo "  service              (optional) Sidecar service name (e.g. scheduler, worker)"
             echo ""
             echo "Examples:"
-            echo "  $0 production                # Last 50 lines (main container)"
-            echo "  $0 production scheduler      # Logs from the scheduler sidecar"
+            echo "  $0 production                # Last 50 lines per main container"
+            echo "  $0 production scheduler      # All retained scheduler containers"
             echo "  $0 --all                     # Logs from all environments"
             echo "  $0 staging --follow          # Follow logs in real-time"
             echo "  $0 production --lines 100    # Last 100 lines"
             echo "  $0 staging --since 1h        # Logs from last hour"
-            echo "  $0 --all --lines 20          # Last 20 lines from each environment"
+            echo "  $0 --all --lines 20          # Last 20 lines per main container"
             exit 0
             ;;
         -*)
@@ -144,11 +141,6 @@ if [ "$LOGS_ALL" = true ] && [ -n "$ENVIRONMENT" ]; then
     exit 1
 fi
 
-# Set ENVIRONMENT to 'all' if --all flag is used
-if [ "$LOGS_ALL" = true ]; then
-    ENVIRONMENT="all"
-fi
-
 # Make CONFIG_FILE absolute path if it's relative
 if [[ "$CONFIG_FILE" != /* ]]; then
     CONFIG_FILE="${PRODUCT_ROOT}/${CONFIG_FILE}"
@@ -163,11 +155,7 @@ fi
 # Source libraries
 source "$MODULE_DIR/lib/config-parser.sh"
 source "$MODULE_DIR/lib/defaults.sh"
-source "$MODULE_DIR/lib/ssh-connection.sh"
 source "$MODULE_DIR/lib/extra-services.sh"
-
-# Initialize SSH connection multiplexing for performance
-ssh_init_multiplexing
 
 # Load product name
 PRODUCT_NAME=$(parse_yaml_key "product.name" "")
@@ -195,89 +183,82 @@ fi
 
 APP_SERVER="${APPLICATION_SERVER_USER}@${APPLICATION_SERVER_HOST}"
 
-# Validate environment exists if specific environment requested
-if [ "$ENVIRONMENT" != "all" ]; then
-    AVAILABLE_ENVS=$(get_configured_environments "$CONFIG_FILE")
-
-    if [ -z "$AVAILABLE_ENVS" ]; then
-        echo -e "${RED}Error: No environments configured in ${CONFIG_FILE}${NC}"
-        exit 1
-    fi
-
-    # Check if requested environment is in the list
-    ENV_FOUND=false
-    for env in $AVAILABLE_ENVS; do
-        if [ "$env" = "$ENVIRONMENT" ]; then
-            ENV_FOUND=true
-            break
-        fi
-    done
-
-    if [ "$ENV_FOUND" = false ]; then
-        echo -e "${RED}Error: Environment '${ENVIRONMENT}' not found in configuration${NC}"
-        echo ""
-        echo -e "${BLUE}Available environments:${NC}"
-        for env in $AVAILABLE_ENVS; do
-            echo -e "  - ${env}"
-        done
-        echo ""
-        exit 1
-    fi
+# Match only configured deployments, including when a product name is a prefix
+# of another product on the same server.
+AVAILABLE_ENVS=$(get_configured_environments "$CONFIG_FILE")
+if [ -z "$AVAILABLE_ENVS" ]; then
+    echo "Error: No environments configured in $CONFIG_FILE" >&2
+    exit 1
 fi
-
-# Build container filter based on environment
-if [ "$ENVIRONMENT" == "all" ]; then
-    CONTAINER_FILTER="${PRODUCT_NAME}"
+if [ "$LOGS_ALL" = true ]; then
+    LOG_ENVS="$AVAILABLE_ENVS"
     ENV_DISPLAY="All Environments"
+elif [[ " $AVAILABLE_ENVS " == *" $ENVIRONMENT "* && "$ENVIRONMENT" != *[[:space:]]* ]]; then
+    LOG_ENVS="$ENVIRONMENT"
+    ENV_DISPLAY="$ENVIRONMENT"
 else
-    CONTAINER_FILTER="${PRODUCT_NAME}-${ENVIRONMENT}"
-    # Convert environment to title case (Bash 3.2 compatible)
-    ENV_DISPLAY="$(echo "${ENVIRONMENT:0:1}" | tr '[:lower:]' '[:upper:]')${ENVIRONMENT:1}"
-fi
-
-echo -e "${BLUE}==================================================${NC}"
-echo -e "${BLUE}Container Logs - ${PRODUCT_NAME}${NC}"
-echo -e "${BLUE}Environment: ${ENV_DISPLAY}${NC}"
-echo -e "${BLUE}On Application Server: ${APP_SERVER}${NC}"
-echo -e "${BLUE}==================================================${NC}"
-echo ""
-
-# Find the most recent container for this environment
-CONTAINER_LIST=$(axon_ssh "app" -i "$APPLICATION_SERVER_SSH_KEY" "$APP_SERVER" \
-    "docker ps -a --filter 'name=${CONTAINER_FILTER}-' --format '{{.Names}}'")
-CONTAINER=$(printf '%s\n' "$CONTAINER_LIST" | pick_latest_container "$CONTAINER_FILTER" "$LOG_SERVICE")
-
-# Check if container exists
-if [ -z "$CONTAINER" ]; then
-    echo -e "${YELLOW}Warning: No container found for ${ENVIRONMENT} environment${NC}"
-    echo -e "${YELLOW}Looking for containers matching: ${CONTAINER_FILTER}-${NC}"
-    if [ -n "$LOG_SERVICE" ]; then
-        echo -e "${YELLOW}Hint: no sidecar matching '${LOG_SERVICE}' found for ${ENVIRONMENT}${NC}"
-    fi
-    echo ""
-    echo "Available containers:"
-    axon_ssh "app" -i "$APPLICATION_SERVER_SSH_KEY" "$APP_SERVER" \
-        "docker ps -a --format 'table {{.Names}}\t{{.Status}}' | grep ${PRODUCT_NAME} || echo '  None found'"
+    echo "Error: Unknown environment '$ENVIRONMENT'. Available environments: $AVAILABLE_ENVS" >&2
     exit 1
 fi
 
-echo -e "${CYAN}Container: ${CONTAINER}${NC}"
-echo ""
+read -r -a environments <<< "$LOG_ENVS"
+for env in "${environments[@]}"; do
+    validate_main_prefix "$PRODUCT_NAME-$env"
+done
 
-# Build docker logs command
-LOGS_CMD="docker logs"
-
-if [ "$FOLLOW" = true ]; then
-    LOGS_CMD="$LOGS_CMD -f"
-    echo -e "${GREEN}Following logs (Ctrl+C to exit)...${NC}"
-    echo ""
+# SSH passes its command through a remote shell. Restrict values to Docker
+# duration/timestamp and tail syntax. Container names are checked by the selector.
+if [[ "$LOG_SERVICE" == *[!a-zA-Z0-9_.-]* ]]; then
+    echo "Error: Invalid service name" >&2
+    exit 1
+fi
+if [[ ! "$LINES" =~ ^([0-9]+|all)$ || "$SINCE" == *[!a-zA-Z0-9.:+-]* ]]; then
+    echo "Error: Invalid --lines or --since argument" >&2
+    exit 1
 fi
 
-if [ -n "$SINCE" ]; then
-    LOGS_CMD="$LOGS_CMD --since $SINCE"
+echo -e "${BLUE}Container Logs - ${PRODUCT_NAME} (${ENV_DISPLAY}) on ${APP_SERVER}${NC}"
+CONTAINER_LIST=$(ssh -n -i "$APPLICATION_SERVER_SSH_KEY" -- "$APP_SERVER" "docker ps -a --format '{{.Names}}'")
+CONTAINERS=$(select_log_containers "$PRODUCT_NAME" "$LOG_ENVS" "$LOG_SERVICE" <<< "$CONTAINER_LIST")
+if [ -z "$CONTAINERS" ]; then
+    echo "No container found for $PRODUCT_NAME ($ENV_DISPLAY)${LOG_SERVICE:+ service $LOG_SERVICE}" >&2
+    exit 1
 fi
 
-LOGS_CMD="$LOGS_CMD --tail $LINES \"$CONTAINER\""
-
-# Execute docker logs command on Application Server
-axon_ssh "app" -i "$APPLICATION_SERVER_SSH_KEY" "$APP_SERVER" "$LOGS_CMD"
+# Run the whole series over one connection. Stream both output channels live,
+# and allocate a terminal for interactive follow so Ctrl+C reaches the readers.
+ssh_args=(-i "$APPLICATION_SERVER_SSH_KEY")
+if [ "$FOLLOW" = true ] && [ -t 0 ] && [ -t 1 ]; then
+    ssh_args+=(-t)
+fi
+remote_script=$(cat <<'REMOTE'
+set -o pipefail
+follow=$1
+args=(--tail "$2")
+[ -z "$3" ] || args+=(--since "$3")
+shift 3
+failed=0
+pids=()
+for name in "$@"; do
+    if [ "$follow" = true ]; then
+        (
+            docker logs -f "${args[@]}" "$name" </dev/null 2>&1 |
+                while IFS= read -r line || [ -n "$line" ]; do
+                    printf '[%s] %s\n' "$name" "$line"
+                done
+        ) &
+        pids+=("$!")
+    else
+        printf '\nContainer: %s\n' "$name"
+        docker logs "${args[@]}" "$name" </dev/null || failed=1
+    fi
+done
+for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+done
+exit "$failed"
+REMOTE
+)
+exec ssh "${ssh_args[@]}" -- "$APP_SERVER" "bash -s -- '$FOLLOW' '$LINES' '$SINCE' ${CONTAINERS//$'\n'/ } <<'AXON_LOGS'
+$remote_script
+AXON_LOGS"

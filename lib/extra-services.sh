@@ -84,18 +84,25 @@ validate_extra_services() {
     done <<< "$names"
 }
 
-# Pick the latest container for logs from a newline list on stdin.
-# Args: env_filter (e.g. product-env), service ("" => main container)
-# - main: names starting "<env_filter>-" but NOT containing -svc-
-# - service: names starting "<env_filter>-svc-<service>-"
-pick_latest_container() {
-    local env_filter=$1
-    local service=$2
-    if [ -n "$service" ]; then
-        grep "^${env_filter}-svc-${service}-" | sort -r | head -n 1
-    else
-        grep "^${env_filter}-" | grep -v -- '-svc-' | sort -r | head -n 1
-    fi
+# Select exact main or sidecar names for the requested environments. The
+# timestamp, not the environment name, determines the order across releases.
+select_log_containers() {
+    awk -v product="$1" -v envs="$2" -v service="$3" '
+        BEGIN {
+            n = split(envs, names, " ")
+            for (i = 1; i <= n; i++) {
+                prefix = product "-" names[i]
+                if (service != "") prefix = prefix "-svc-" service
+                allowed[prefix] = 1
+            }
+        }
+        /^[a-zA-Z0-9][a-zA-Z0-9_.-]*-[0-9]+$/ {
+            stamp = $0
+            sub(/^.*-/, "", stamp)
+            if (length(stamp) == 10 && substr($0, 1, length($0) - 11) in allowed)
+                print stamp, $0
+        }
+    ' | sort -rn | cut -d' ' -f2
 }
 
 # A main prefix containing the service marker could target an existing sidecar.

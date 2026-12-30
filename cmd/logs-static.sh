@@ -123,6 +123,11 @@ if [ "$LOG_TYPE" != "access" ] && [ "$LOG_TYPE" != "error" ] && [ "$LOG_TYPE" !=
     exit 1
 fi
 
+if [[ ! "$LINES" =~ ^[0-9]+$ ]]; then
+    echo "Error: --lines must be a non-negative integer" >&2
+    exit 1
+fi
+
 # Set ENVIRONMENT to 'all' if --all flag is used
 if [ "$LOGS_ALL" = true ]; then
     ENVIRONMENT="all"
