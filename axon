@@ -400,6 +400,12 @@ cmd_build_and_push() {
     verbose "Executing build-and-push for environment: $ENVIRONMENT"
     validate_config_file
 
+    if [ "$DRY_RUN" = true ]; then
+        cmd_build
+        cmd_push
+        return
+    fi
+
     # Detect product type for appropriate step labels
     PRODUCT_TYPE=$(get_product_type "$CONFIG_FILE")
     if [ "$PRODUCT_TYPE" = "static" ]; then
@@ -452,6 +458,13 @@ cmd_install() {
 
     # If no target specified, install on all servers
     if [ -z "$INSTALL_TARGET" ]; then
+        if [ "$DRY_RUN" = true ]; then
+            for INSTALL_TARGET in local app-server system-server; do
+                cmd_install
+            done
+            return
+        fi
+
         echo -e "${CYAN}Installing AXON on all servers...${NC}"
         echo ""
 
@@ -551,6 +564,13 @@ cmd_uninstall() {
 
     # If no target specified, uninstall from all servers (reverse order)
     if [ -z "$INSTALL_TARGET" ]; then
+        if [ "$DRY_RUN" = true ]; then
+            for INSTALL_TARGET in system-server app-server local; do
+                cmd_uninstall
+            done
+            return
+        fi
+
         echo -e "${CYAN}Uninstalling AXON from all servers...${NC}"
         echo ""
 

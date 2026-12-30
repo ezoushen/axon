@@ -31,34 +31,64 @@ calls() {
 }
 
 test_no_command_executes() {
-    local command
+    local command output
     for command in "run production" "run production --skip-git" "run production --sha abc1234 --force" \
         "build production" "push production" "deploy production" "build-and-push production" \
         "restart production" "sync production" "delete production" "status production" \
         "health production" "logs production" "install" "uninstall"; do
         rm -f calls
-        ./axon $command --dry-run >/dev/null 2>&1 </dev/null || return 1
+        output=$(./axon $command --dry-run 2>&1 </dev/null) || return 1
         assert_equals "" "$(calls)" "'$command --dry-run' must not execute a script" || return 1
+        assert_contains "$output" "Would execute" "'$command --dry-run' must show a preview" || return 1
+        if [[ "$output" == *"ompleted"* ]]; then
+            echo "    '$command --dry-run' claims that it completed something"
+            return 1
+        fi
     done
 }
 
 test_run_previews_every_step() {
     local output
-    output=$(./axon run production --sha abc1234 --force --dry-run 2>&1)
-    assert_contains "$output" "cmd/build.sh\" --config $PWD/axon.config.yml production abc1234" || return 1
+    output=$(./axon run production --sha abc1234 --force --no-cache --dry-run 2>&1)
+    assert_contains "$output" "cmd/build.sh\" --config $PWD/axon.config.yml production abc1234 --no-cache" || return 1
     assert_contains "$output" "cmd/push.sh\" --config $PWD/axon.config.yml production abc1234" || return 1
-    assert_contains "$output" "cmd/deploy.sh\" --config $PWD/axon.config.yml --force production" || return 1
-    if [[ "$output" == *"ompleted"* ]]; then return 1; fi
+    assert_contains "$output" "cmd/deploy.sh\" --config $PWD/axon.config.yml --force production"
 }
 
-test_run_executes_without_the_flag() {
+test_all_server_previews_keep_the_order() {
+    local output
+    output=$(./axon install --dry-run 2>&1 | grep -o 'setup-[a-z-]*' | tr '\n' ' ')
+    assert_equals "setup-local-machine setup-application-server setup-system-server " "$output" || return 1
+    output=$(./axon uninstall --force --dry-run 2>&1 | grep -o 'uninstall-.*' | tr '\n' ' ')
+    assert_equals "uninstall-system-server.sh\" --config $PWD/axon.config.yml --force uninstall-application-server.sh\" --config $PWD/axon.config.yml --force uninstall-local-machine.sh\" --force " "$output"
+}
+
+expect_calls() {
+    local command=$1
+    local expected=$2
     rm -f calls
-    ./axon run production >/dev/null 2>&1 || return 1
-    assert_equals "build.sh push.sh deploy.sh " "$(calls)" "a real run must execute every step in order"
+    ./axon $command >/dev/null 2>&1 </dev/null || return 1
+    assert_equals "$expected" "$(calls)" "'$command' must execute every step in order"
 }
 
-run_test "no command executes a script in a dry run" test_no_command_executes
-run_test "run previews every step and claims no success" test_run_previews_every_step
-run_test "run without the flag still executes" test_run_executes_without_the_flag
+test_commands_execute_without_the_flag() {
+    expect_calls "run production" "build.sh push.sh deploy.sh " || return 1
+    expect_calls "build-and-push production" "build.sh push.sh " || return 1
+    expect_calls "install" "setup-local-machine.sh setup-application-server.sh setup-system-server.sh " || return 1
+    expect_calls "uninstall" "uninstall-system-server.sh uninstall-application-server.sh uninstall-local-machine.sh "
+}
+
+test_run_passes_no_cache_to_the_build() {
+    rm -f calls
+    ./axon run production --no-cache >/dev/null 2>&1 || return 1
+    assert_equals "build.sh --config $PWD/axon.config.yml production --no-cache" "$(sed -n 1p calls)" || return 1
+    assert_equals 1 "$(grep -c -e --no-cache calls)" "only the build takes --no-cache"
+}
+
+run_test "dry runs execute nothing and claim no success" test_no_command_executes
+run_test "run previews every step" test_run_previews_every_step
+run_test "previews for all servers keep the order" test_all_server_previews_keep_the_order
+run_test "commands without the flag still execute" test_commands_execute_without_the_flag
+run_test "run passes --no-cache to the build" test_run_passes_no_cache_to_the_build
 
 print_summary
