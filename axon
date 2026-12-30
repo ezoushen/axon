@@ -70,6 +70,11 @@ load_env_file() {
             # Remove quotes if present
             value=$(echo "$value" | sed 's/^["'\'']\(.*\)["'\'']$/\1/')
 
+            # Project variables cannot change the dispatch decision after locking.
+            case "$key" in
+                COMMAND|SCRIPT_DIR|DRY_RUN) continue ;;
+            esac
+
             # Export the variable
             if [ -n "$key" ]; then
                 export "$key=$value"
@@ -86,6 +91,9 @@ load_env_file() {
 
 # Source command parser library
 source "$SCRIPT_DIR/lib/command-parser.sh"
+
+# Source global mutation lock
+source "$SCRIPT_DIR/lib/global-lock.sh"
 
 # Source context manager library
 source "$SCRIPT_DIR/lib/context-manager.sh"
@@ -848,7 +856,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # First argument should be command
-COMMAND="$1"
+readonly COMMAND="$1"
 shift
 
 # Validate command
@@ -874,6 +882,7 @@ fi
 
 case "$COMMAND" in
     context|config|env)
+        axon_lock_if_mutating "$COMMAND" "$@"
         verbose "Loading .env files for early-exit command: $COMMAND"
         for env_file in ".env.axon" ".env.local" ".env"; do
             load_env_file "$PWD/$env_file" && break
@@ -1095,6 +1104,9 @@ esac
 #==============================================================================
 # Context Resolution
 #==============================================================================
+
+# Normal commands have consumed help flags and validated their arguments.
+axon_lock_if_mutating "$COMMAND"
 
 # Resolve config and project root using context system
 # Skip for commands that don't need config (context, config, setup local, --version, --help)

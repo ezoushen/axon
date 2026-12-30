@@ -121,6 +121,8 @@ save_context() {
     local description=${4:-""}
     local context_file=$(get_context_file "$name")
 
+    init_context_storage
+
     # Get current timestamp in ISO 8601 format
     local timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
@@ -209,7 +211,7 @@ delete_context() {
 # Returns: tab-separated lines of context data
 # Format: name\tproduct\tproject_root\tlast_used
 list_contexts() {
-    init_context_storage
+    [ -d "$CONTEXTS_DIR" ] || return 0
 
     # Find all context files
     local context_files=("$CONTEXTS_DIR"/*.yml)
@@ -249,8 +251,6 @@ list_contexts() {
 # Get currently active context name
 # Returns: context name or empty string if none
 get_current_context() {
-    init_context_storage
-
     if [ ! -f "$AXON_CONFIG" ]; then
         echo ""
         return

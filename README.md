@@ -41,6 +41,7 @@
 - **Health checks** — Docker native health checks and application HTTP endpoint testing
 - **Automatic rollback** — On health check failures (Docker deployments)
 - **SSH-based coordination** — Updates nginx configurations automatically
+- **[Command locking](docs/global-locking.md)** — One state-changing AXON command runs at a time on the operator’s machine. Competing writes exit with status 75.
 - **Flexible workflows** — Separate or combined build/push/deploy steps
 
 ## Architecture
@@ -290,7 +291,7 @@ See [Quick Start](#quick-start) for complete workflow. All commands support `--h
 
 **System Server:** nginx, SSH access, sudo for nginx reload
 **Application Server** (Docker mode): Docker, registry CLI (aws/gcloud/az), SSH access
-**Local Machine:** yq, envsubst, Docker, SSH client, Node.js (for decomposerize)
+**Local Machine:** yq, envsubst, Docker, SSH client, Node.js (for decomposerize), flock (Linux) or lockf (macOS)
 
 Use `axon install local` to check missing tools, or `axon install local --auto-install` to install automatically.
 
