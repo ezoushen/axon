@@ -405,7 +405,13 @@ build_static() {
     echo -e "${GREEN}Creating compressed archive...${NC}"
 
     cd "$PRODUCT_ROOT/$BUILD_OUTPUT_DIR"
-    tar -czf "$BUILD_ARCHIVE" .
+    # Exclude existing AppleDouble files and prevent macOS tar from creating more.
+    local tar_options=(--exclude='._*')
+    if [[ "$OSTYPE" == darwin* ]]; then
+        # COPYFILE_DISABLE alone still leaves extended attributes in PAX headers.
+        tar_options+=(--no-xattrs)
+    fi
+    COPYFILE_DISABLE=1 tar "${tar_options[@]}" -czf "$BUILD_ARCHIVE" .
 
     if [ $? -ne 0 ]; then
         echo -e "${RED}Error: Failed to create archive${NC}"

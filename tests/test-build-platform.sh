@@ -1,5 +1,5 @@
 #!/bin/bash
-# Exercise platform detection against real YAML without a live SSH server.
+# Exercise Docker platform detection and static packaging without a live SSH server.
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,9 +80,46 @@ test_static_site() {
     assert_file_not_exists "$MOCK_DIR/static-args"
 }
 
+test_static_archive() {
+    # Keep test builds out of /tmp/static-build-*, where push finds real releases.
+    cp -R "$SCRIPT_DIR/../lib" "$MOCK_DIR/lib"
+    ln -s "$SCRIPT_DIR/../cmd" "$MOCK_DIR/cmd"
+    cat >> "$MOCK_DIR/lib/defaults.sh" <<'SH'
+get_build_archive_path() { echo "$PROJECT_ROOT/site.tar.gz"; }
+SH
+    cat > "$MOCK_DIR/static.yml" <<'YAML'
+product:
+  name: archive-test
+  type: static
+environments:
+  staging:
+    build_command: "true"
+    build_output_dir: dist
+YAML
+    local dist="$MOCK_DIR/dist" archive="$MOCK_DIR/site.tar.gz"
+    mkdir -p "$dist/.well-known"
+    echo html > "$dist/index.html"
+    echo proof > "$dist/.well-known/token"
+    touch "$dist/._index.html" "$dist/.well-known/._token"
+    unset COPYFILE_DISABLE
+    if [[ "$OSTYPE" == darwin* ]]; then
+        xattr -w com.example.axon test "$dist/index.html"
+    fi
+
+    PROJECT_ROOT="$MOCK_DIR" "$MOCK_DIR/cmd/build.sh" --config static.yml staging --skip-git >/dev/null
+    assert_equals html "$(tar -xOzf "$archive" ./index.html)"
+    assert_equals proof "$(tar -xOzf "$archive" ./.well-known/token)"
+    # macOS tar hides AppleDouble entries in listings. Check the raw headers too.
+    if gzip -dc "$archive" | LC_ALL=C grep -aE '\._|\.xattr\.' >/dev/null; then
+        echo "Static archive contains AppleDouble files or extended attribute headers"
+        return 1
+    fi
+}
+
 run_test "Detect ARM64 using the configured SSH user, host and key" test_detect_arm64
 run_test "Keep supporting ssh_user in older build configs" test_legacy_user
 run_test "Skip SSH if the host variable is unset" test_missing_host
 run_test "Ignore stdout from a failed SSH probe and warn" test_failed_probe
 run_test "Skip SSH for static sites" test_static_site
+run_test "Package site files without AppleDouble files or extended attributes" test_static_archive
 print_summary

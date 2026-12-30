@@ -320,6 +320,8 @@ Use `axon install local` to check missing tools, or `axon install local --auto-i
 2. Extract to new release directory (`{timestamp}-{sha}`)
 3. Update `current` symlink atomically → Reload nginx → Cleanup old releases
 
+Static builds exclude AppleDouble files (`._*`) and omit macOS extended attributes. Other dotfiles, including `.well-known/` entries, are preserved.
+
 **Key Features:**
 - Git SHA tracking (Docker tags and static release names)
 - Health checks (Docker native + HTTP endpoint testing)
