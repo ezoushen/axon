@@ -49,6 +49,10 @@ case "$1" in
         ;;
 esac
 SH
+cat > "$FAKE/bin/decomposerize" <<'SH'
+#!/bin/bash
+sed -n 's/.*container_name: *"*\([^" ]*\).*/docker run --name \1 image/p'
+SH
 printf '#!/bin/bash\nexec "$@"\n' > "$FAKE/bin/sudo"
 printf '#!/bin/bash\necho active\n' > "$FAKE/bin/systemctl"
 printf '#!/bin/bash\necho "test is successful"\n' > "$FAKE/bin/nginx"
