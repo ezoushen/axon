@@ -5,10 +5,56 @@
 #
 # Function for deploying Docker-based applications with zero-downtime
 
+# Use one inventory for disconnection and removal after traffic has switched.
+cleanup_old_containers() {
+    local new_container=$1 timeout=$2 ssh_key=$3 app_server=$4 network=$5
+    local inventory old_containers
+    validate_main_prefix "${new_container%-*}" || return 1
+    # The remote shell joins SSH arguments. Only pass literal Docker names and seconds.
+    if [[ ! "$new_container" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*-[0-9]{10}$ ||
+          ! "$timeout" =~ ^[0-9]+$ || "$network" == *[!a-zA-Z0-9_.-]* ]]; then
+        echo "Invalid Docker cleanup arguments" >&2
+        return 1
+    fi
+    inventory=$(axon_ssh app -i "$ssh_key" "$app_server" "docker ps -a --format '{{.Names}}'" </dev/null) || return $?
+    old_containers=$(reap_filter "$new_container" <<< "$inventory") || return $?
+    [ -n "$old_containers" ] || return 0
+
+    # Do not replay a partially consumed script on an SSH multiplexing retry.
+    ssh -i "$ssh_key" "$app_server" "bash -s -- $timeout '$network' ${old_containers//$'\n'/ }" <<'REMOTE'
+timeout=$1
+network=$2
+shift 2
+if [ -n "$network" ]; then
+    for container in "$@"; do
+        docker network disconnect "$network" "$container" ||
+            echo "Warning: could not disconnect $container, proceeding with shutdown" >&2
+    done
+fi
+
+pids=()
+for container in "$@"; do
+    (
+        docker stop --timeout "$timeout" "$container" >/dev/null &&
+            docker rm "$container" >/dev/null
+    ) &
+    pids+=("$!")
+done
+
+failed=0
+for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+done
+exit "$failed"
+REMOTE
+}
+
 # ==============================================================================
 # Docker Deployment Function
 # ==============================================================================
 deploy_docker() {
+    validate_main_prefix "$PRODUCT_NAME-$ENVIRONMENT" || return 1
+
     # Use consistent variable names with load_config (for backward compatibility with this script)
     APP_SERVER_HOST="$APPLICATION_SERVER_HOST"
     APP_SERVER_USER="$APPLICATION_SERVER_USER"
@@ -810,72 +856,15 @@ EOF
     # Deploy sidecars now that the main container is live (one release unit).
     deploy_extra_services "$TIMESTAMP"
 
-    # Step 9: Disconnect old containers from network (removes network alias)
-    echo -e "${BLUE}Step 9/10: Disconnecting old containers from network...${NC}"
-
-    # Get list of old containers for this product/environment (exclude new container)
-    OLD_CONTAINER_LIST=$(ssh -i "$APP_SSH_KEY" "$APP_SERVER" bash <<EOF
-docker ps -a --filter 'name=${PRODUCT_NAME}-${ENVIRONMENT}-' --format '{{.Names}}' | grep -v '^${CONTAINER_NAME}\$' | grep -v -- '-svc-' || true
-EOF
-)
-
-    if [ -n "$OLD_CONTAINER_LIST" ]; then
-        # Disconnect each old container from network (removes DNS alias immediately)
-        while IFS= read -r old_container; do
-            if [ -n "$old_container" ]; then
-                DISCONNECT_OUTPUT=$(ssh -i "$APP_SSH_KEY" "$APP_SERVER" \
-                    "docker network disconnect '${NETWORK_NAME}' '${old_container}' 2>&1")
-                DISCONNECT_EXIT=$?
-
-                if [ $DISCONNECT_EXIT -eq 0 ]; then
-                    echo -e "  ${GREEN}✓${NC} Disconnected: ${old_container}"
-                elif echo "$DISCONNECT_OUTPUT" | grep -q "is not connected to network"; then
-                    echo -e "  ${CYAN}○${NC} Not connected: ${old_container}"
-                elif echo "$DISCONNECT_OUTPUT" | grep -q "No such container"; then
-                    echo -e "  ${CYAN}○${NC} Container not found: ${old_container}"
-                else
-                    echo -e "  ${YELLOW}⚠${NC} Failed to disconnect: ${old_container}"
-                    echo -e "      ${YELLOW}Reason: ${DISCONNECT_OUTPUT}${NC}"
-                    # Continue anyway - container will be stopped soon
-                fi
-            fi
-        done <<< "$OLD_CONTAINER_LIST"
-        echo -e "  ${GREEN}✓ Network aliases removed from old containers${NC}"
-        echo -e "  ${GREEN}✓ All internal network traffic now flows to new container${NC}"
-    else
-        echo -e "  ${CYAN}No old containers to disconnect (first deployment)${NC}"
+    echo -e "${BLUE}Steps 9–10/10: Disconnecting and stopping old containers (timeout: ${GRACEFUL_SHUTDOWN_TIMEOUT}s)...${NC}"
+    if ! cleanup_old_containers "$CONTAINER_NAME" "$GRACEFUL_SHUTDOWN_TIMEOUT" \
+        "$APP_SSH_KEY" "$APP_SERVER" "$NETWORK_NAME"; then
+        echo -e "  ${RED}✗ Failed to clean up old containers${NC}"
+        echo -e "  ${YELLOW}Traffic is already serving the new container; old containers may still be running.${NC}"
+        return 1
     fi
-    echo ""
 
-    # Step 10: Graceful shutdown of old containers (BACKGROUND)
-    echo -e "${BLUE}Step 10/10: Gracefully shutting down old containers (timeout: ${GRACEFUL_SHUTDOWN_TIMEOUT}s)...${NC}"
-
-    # Run cleanup in background - deployment is already successful
-    {
-        ssh -i "$APP_SSH_KEY" "$APP_SERVER" bash <<EOF
-    # Find all containers for this product/environment except the new one
-    NEW_CONTAINER="${CONTAINER_NAME}"
-    PRODUCT_ENV_PREFIX="${PRODUCT_NAME}-${ENVIRONMENT}"
-    TIMEOUT="${GRACEFUL_SHUTDOWN_TIMEOUT}"
-
-    # Get list of all containers for this product/environment
-    OLD_CONTAINERS=\$(docker ps -a --filter "name=\${PRODUCT_ENV_PREFIX}" --format '{{.Names}}' | grep -v "^\${NEW_CONTAINER}\$" | grep -v -- '-svc-' || true)
-
-    if [ -n "\$OLD_CONTAINERS" ]; then
-        # Silently cleanup old containers in background
-        for container in \$OLD_CONTAINERS; do
-            docker stop --timeout "\${TIMEOUT}" "\$container" 2>/dev/null || true
-            docker rm "\$container" 2>/dev/null || true
-        done
-    fi
-EOF
-    } >/dev/null 2>&1 &
-
-    # Store cleanup PID for reference
-    CLEANUP_PID=$!
-
-    echo -e "  ${GREEN}✓ Cleanup initiated in background (PID: $CLEANUP_PID)${NC}"
-    echo -e "  ${CYAN}Note: Old containers are being removed asynchronously${NC}"
+    echo -e "  ${GREEN}✓ Old containers stopped and removed${NC}"
     echo ""
 
     # Success!

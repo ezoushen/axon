@@ -334,6 +334,128 @@ test_restart_detects_port_change() {
     fi
 }
 
+# Run the remote cleanup script locally against Docker fixtures.
+setup_cleanup() {
+    source "$AXON_DIR/lib/extra-services.sh"
+    source "$AXON_DIR/lib/deploy-docker.sh"
+    export CASE_DIR
+    CASE_DIR=$(mktemp -d "$MOCK_DIR/cleanup.XXXXXX")
+    : > "$CASE_DIR/names"
+    : > "$CASE_DIR/calls"
+    cat > "$CASE_DIR/docker" <<'DOCKER'
+#!/bin/bash
+case "$1" in
+    ps) cat "$CASE_DIR/names"; exit "${PS_STATUS:-0}" ;;
+    network|stop|rm) echo "$*" >> "$CASE_DIR/calls" ;;
+    *) exit 2 ;;
+esac
+if [ "$1" = stop ] && [ "$CHECK_OVERLAP" = true ]; then
+    touch "$CASE_DIR/started-$4"
+    for ((i=0; i<100; i++)); do
+        set -- "$CASE_DIR"/started-*
+        [ "$#" -eq 2 ] && exit 0
+        sleep 0.02
+    done
+    exit 3
+fi
+[ "$1" != "$FAIL_STEP" ] || [ "${!#}" != app.test-prod-1700000001 ]
+DOCKER
+    chmod +x "$CASE_DIR/docker"
+    ssh() {
+        shift 3
+        PATH="$CASE_DIR:$PATH" bash -c "$*"
+    }
+    axon_ssh() { shift; ssh "$@"; }
+}
+
+run_cleanup() {
+    cleanup_old_containers app.test-prod-1700000003 30 /tmp/key deploy@app.example.com appnet
+}
+
+test_cleanup_propagates_ssh_failure() (
+    setup_cleanup
+    axon_ssh() { return 42; }
+    local status=0
+    run_cleanup || status=$?
+    assert_equals 42 "$status" "cleanup must propagate SSH failure"
+)
+
+test_cleanup_validates_scope() (
+    setup_cleanup
+    cat > "$CASE_DIR/names" <<'EOF'
+app.test-prod-1700000001
+app.test-prod-1700000003
+app.test-prod-1700000004
+app.test-prod-svc-worker-1700000001
+app.test-prod-canary-1700000001
+app.test-production-1700000001
+app.test-prod-manual
+other-app.test-prod-1700000001
+appXtest-prod-1700000001
+EOF
+    run_cleanup || return 1
+    assert_equals "network disconnect appnet app.test-prod-1700000001
+stop --timeout 30 app.test-prod-1700000001
+rm app.test-prod-1700000001" "$(cat "$CASE_DIR/calls")"
+)
+
+test_cleanup_reserved_marker() (
+    setup_cleanup
+    echo app-prod-svc-job-1700000001 > "$CASE_DIR/names"
+    if cleanup_old_containers app-prod-svc-job-1700000002 30 /tmp/key deploy@app.example.com appnet; then return 1; fi
+    [ ! -s "$CASE_DIR/calls" ] || return 1
+    local output
+    output=$(PRODUCT_NAME=app ENVIRONMENT=prod-svc-job PATH=/nonexistent deploy_docker 2>&1) && return 1
+    [[ "$output" == *-svc-* ]]
+)
+
+test_sidecar_cleanup_scope() (
+    setup_cleanup
+    export NETWORK_NAME=appnet PRODUCT_NAME=app ENVIRONMENT=prod
+    get_extra_service_names() { echo job; }
+    get_extra_service_command_json() { echo '["worker"]'; }
+    get_extra_service_compose_override() { :; }
+    parse_config() { echo "$2"; }
+    build_sidecar_run_command() { echo true; }
+    cat > "$CASE_DIR/names" <<'EOF'
+app-prod-svc-job-1700000001
+app-prod-svc-job-1700000003
+app-prod-svc-job-1700000004
+app-prod-svc-job-fast-1700000001
+other-app-prod-svc-job-1700000001
+EOF
+    deploy_extra_services 1700000003 >/dev/null || return 1
+    assert_equals "stop app-prod-svc-job-1700000001
+rm app-prod-svc-job-1700000001" "$(grep -E '^(stop |rm [^-])' "$CASE_DIR/calls")"
+)
+
+test_cleanup_listing() (
+    setup_cleanup
+    run_cleanup || return 1
+    echo app.test-prod-1700000001 > "$CASE_DIR/names"
+    if PS_STATUS=9 run_cleanup; then return 1; fi
+    [ ! -s "$CASE_DIR/calls" ]
+)
+
+test_cleanup_stops_old_containers_concurrently() (
+    setup_cleanup
+    printf '%s\n' app.test-prod-170000000{1,2} > "$CASE_DIR/names"
+    CHECK_OVERLAP=true run_cleanup || return 1
+    assert_equals 2 "$(grep -c '^rm ' "$CASE_DIR/calls")"
+)
+
+test_cleanup_worker_failure() (
+    setup_cleanup
+    printf '%s\n' app.test-prod-170000000{1,2} > "$CASE_DIR/names"
+    local step
+    for step in stop rm; do
+        : > "$CASE_DIR/calls"
+        if FAIL_STEP=$step run_cleanup; then return 1; fi
+        grep -qxF 'rm app.test-prod-1700000002' "$CASE_DIR/calls" || return 1
+        if [ "$step" = stop ] && grep -qxF 'rm app.test-prod-1700000001' "$CASE_DIR/calls"; then return 1; fi
+    done
+)
+
 # ==============================================================================
 # Test: nginx Upstream Configuration
 # ==============================================================================
@@ -423,6 +545,17 @@ echo -e "${BLUE}Testing Restart Logic...${NC}"
 echo ""
 run_test "Restart port verification" test_restart_port_verification_logic
 run_test "Restart detects port change" test_restart_detects_port_change
+
+echo ""
+echo -e "${BLUE}Testing Rollout Cleanup...${NC}"
+echo ""
+run_test "Cleanup propagates SSH failure" test_cleanup_propagates_ssh_failure
+run_test "Cleanup only touches older main containers in this exact environment" test_cleanup_validates_scope
+run_test "Reserve the sidecar marker before touching main containers" test_cleanup_reserved_marker
+run_test "Sidecar cleanup preserves sibling services and newer versions" test_sidecar_cleanup_scope
+run_test "Cleanup distinguishes no containers from a failed listing" test_cleanup_listing
+run_test "Cleanup fails on stop or removal and waits for other workers" test_cleanup_worker_failure
+run_test "Cleanup stops old containers concurrently" test_cleanup_stops_old_containers_concurrently
 
 echo ""
 echo -e "${BLUE}Testing nginx Configuration...${NC}"

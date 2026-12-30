@@ -98,16 +98,24 @@ pick_latest_container() {
     fi
 }
 
-# Filter a newline-delimited container list (stdin), dropping the new main
-# container and every sidecar (names containing -svc-).
-# NOTE: This is a tested parity model of the reap pipelines embedded in
-# deploy-docker.sh Step 9 and Step 10 — those run remotely inside SSH heredocs
-# and cannot call this function, so the exclusion is duplicated inline there.
-# Keep this in sync with both sweeps (guarded by `grep -c "grep -v -- '-svc-'"`).
-# Args: new_container_name
+# A main prefix containing the service marker could target an existing sidecar.
+validate_main_prefix() {
+    if [[ "$1" == *-svc-* ]]; then
+        echo "Error: Docker product-environment prefix '$1' contains reserved marker -svc-" >&2
+        return 1
+    fi
+}
+
+# Return only older containers from the same main or sidecar series.
+# AXON names end in a ten-digit Unix timestamp. Treat the prefix literally.
 reap_filter() {
-    local new_container=$1
-    grep -v "^${new_container}\$" | grep -v -- '-svc-' || true
+    local current=$1
+    awk -v prefix="${current%-*}-" -v current="${current##*-}" '
+        index($0, prefix) == 1 {
+            stamp = substr($0, length(prefix) + 1)
+            if (length(stamp) == 10 && stamp ~ /^[0-9]+$/ && stamp + 0 < current + 0) print
+        }
+    '
 }
 
 # Deploy all sidecars after the main container is live. Each sidecar:
@@ -155,11 +163,11 @@ deploy_extra_services() {
             continue
         fi
 
-        ssh -i "$APP_SSH_KEY" "$APP_SERVER" bash <<EOF
+        if ssh -i "$APP_SSH_KEY" "$APP_SERVER" bash <<EOF
 set -e
 NETWORK_NAME="${NETWORK_NAME}"
 SVC_CONTAINER="${svc_container}"
-SVC_PREFIX="${PRODUCT_NAME}-${ENVIRONMENT}-svc-${name}-"
+$(declare -f reap_filter)
 
 if ! docker network ls | grep -q "\${NETWORK_NAME}"; then
     docker network create "\${NETWORK_NAME}"
@@ -170,7 +178,8 @@ fi
 docker rm -f "\${SVC_CONTAINER}" 2>/dev/null || true
 eval "${run_cmd}"
 
-OLD=\$(docker ps -a --filter "name=\${SVC_PREFIX}" --format '{{.Names}}' | grep -v "^\${SVC_CONTAINER}\$" || true)
+INVENTORY=\$(docker ps -a --format '{{.Names}}')
+OLD=\$(reap_filter "\$SVC_CONTAINER" <<< "\$INVENTORY")
 if [ -n "\$OLD" ]; then
     while IFS= read -r c; do
         [ -z "\$c" ] && continue
@@ -179,7 +188,7 @@ if [ -n "\$OLD" ]; then
     done <<< "\$OLD"
 fi
 EOF
-        if [ $? -eq 0 ]; then
+        then
             echo -e "  ${GREEN}✓${NC} ${name} → ${svc_container}"
         else
             echo -e "  ${YELLOW}⚠ ${name}: deploy reported an error (main container unaffected) — check: docker logs ${svc_container}${NC}"
