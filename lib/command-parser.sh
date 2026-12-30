@@ -144,7 +144,8 @@ Deploy to server with zero-downtime using image from ECR.
 OPTIONS:
   -c, --config FILE      Config file (default: axon.config.yml)
   -f, --force            Force cleanup of existing containers
-  --timeout <seconds>    Health check timeout (default: from config)
+  --timeout <seconds>    How long to wait for the new container to become healthy
+                         (Docker only, default: health_check settings in config)
   -h, --help             Show this help
 
 EXAMPLES:
@@ -167,6 +168,8 @@ OPTIONS:
   --sha <hash>         Use specific git SHA
   --no-cache           Build without Docker cache
   -f, --force          Force cleanup during deploy
+  --timeout <seconds>  How long to wait for the new container to become healthy
+                       (Docker only, default: health_check settings in config)
   -h, --help           Show this help
 
 EXAMPLES:

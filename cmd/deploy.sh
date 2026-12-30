@@ -52,6 +52,7 @@ source "$MODULE_DIR/lib/port-manager.sh"
 CONFIG_FILE="${PRODUCT_ROOT}/axon.config.yml"
 ENVIRONMENT=""
 FORCE_CLEANUP=false
+AXON_HEALTH_TIMEOUT=""
 
 # Parse command line arguments
 while [[ $# -gt 0 ]]; do
@@ -64,12 +65,17 @@ while [[ $# -gt 0 ]]; do
             FORCE_CLEANUP=true
             shift
             ;;
+        --timeout)
+            AXON_HEALTH_TIMEOUT="$2"
+            shift 2
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS] <environment>"
             echo ""
             echo "Options:"
             echo "  -c, --config FILE    Specify config file (default: axon.config.yml)"
             echo "  --force, -f          Force cleanup of existing containers on target port"
+            echo "  --timeout SECONDS    How long to wait for the new container to become healthy"
             echo "  -h, --help           Show this help message"
             echo ""
             echo "Arguments:"

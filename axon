@@ -72,7 +72,7 @@ load_env_file() {
 
             # Project variables cannot change the dispatch decision after locking.
             case "$key" in
-                COMMAND|SCRIPT_DIR|DRY_RUN) continue ;;
+                COMMAND|SCRIPT_DIR|DRY_RUN|AXON_HEALTH_TIMEOUT) continue ;;
             esac
 
             if [ "$COMMAND" = logs ]; then
@@ -134,7 +134,7 @@ LINES=""
 SINCE=""
 LOG_TYPE=""
 LOG_SERVICE=""
-TIMEOUT=""
+AXON_HEALTH_TIMEOUT=""
 STRICT=false
 INSTALL_TARGET=""
 AUTO_INSTALL=false
@@ -246,6 +246,9 @@ cmd_deploy() {
 
     if [ "$FORCE" = true ]; then
         deploy_args+=("--force")
+    fi
+    if [ -n "$AXON_HEALTH_TIMEOUT" ]; then
+        deploy_args+=("--timeout" "$AXON_HEALTH_TIMEOUT")
     fi
 
     deploy_args+=("$ENVIRONMENT")
@@ -362,6 +365,9 @@ cmd_run() {
     local deploy_args=("--config" "$CONFIG_FILE")
     if [ "$FORCE" = true ]; then
         deploy_args+=("--force")
+    fi
+    if [ -n "$AXON_HEALTH_TIMEOUT" ]; then
+        deploy_args+=("--timeout" "$AXON_HEALTH_TIMEOUT")
     fi
     deploy_args+=("$ENVIRONMENT")
 
@@ -1001,7 +1007,12 @@ while [[ $# -gt 0 ]]; do
             shift 2
             ;;
         --timeout)
-            TIMEOUT="$2"
+            # Check it here: run reaches the deploy step only after build and push.
+            if ! [[ "${2:-}" =~ ^[1-9][0-9]*$ ]]; then
+                echo -e "${RED}Error: --timeout needs a whole number of seconds, such as 120${NC}"
+                exit 1
+            fi
+            AXON_HEALTH_TIMEOUT="$2"
             shift 2
             ;;
         --strict)

@@ -237,6 +237,10 @@ axon push production --sha abc123
 axon deploy production
 axon deploy staging --config my-config.yml
 axon deploy production --force
+
+# Wait up to 120 seconds for the new container to become healthy
+# (instead of health_check.max_retries x retry_interval)
+axon deploy production --timeout 120
 ```
 
 **Convenience Commands:**

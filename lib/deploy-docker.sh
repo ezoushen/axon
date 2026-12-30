@@ -49,6 +49,16 @@ exit "$failed"
 REMOTE
 }
 
+# Whether to stop waiting for the new container to become healthy: after
+# --timeout seconds if given, otherwise after health_check.max_retries attempts.
+health_wait_expired() {
+    if [ -n "$AXON_HEALTH_TIMEOUT" ]; then
+        [ $((SECONDS - WAIT_START)) -ge "$AXON_HEALTH_TIMEOUT" ]
+    else
+        [ "$RETRY_COUNT" -ge "$MAX_RETRIES" ]
+    fi
+}
+
 # ==============================================================================
 # Docker Deployment Function
 # ==============================================================================
@@ -571,8 +581,9 @@ EOF
     echo -e "${BLUE}Step 5/10: Waiting for health check on Application Server...${NC}"
 
     RETRY_COUNT=0
+    WAIT_START=$SECONDS
 
-    while [ $RETRY_COUNT -lt $MAX_RETRIES ]; do
+    while ! health_wait_expired; do
         # Query Docker's health status for the container
         HEALTH_STATUS=$(axon_ssh "app" -i "$APP_SSH_KEY" "$APP_SERVER" \
             "docker inspect --format='{{.State.Health.Status}}' ${CONTAINER_NAME} 2>/dev/null || echo 'none'")
@@ -587,16 +598,24 @@ EOF
         fi
 
         RETRY_COUNT=$((RETRY_COUNT + 1))
+        WAIT_PROGRESS="Attempt $RETRY_COUNT/$MAX_RETRIES"
+        if [ -n "$AXON_HEALTH_TIMEOUT" ]; then
+            WAIT_PROGRESS="Waited $((SECONDS - WAIT_START))s of ${AXON_HEALTH_TIMEOUT}s"
+        fi
         if [ "$HEALTH_STATUS" = "unhealthy" ]; then
-            echo -e "  ${RED}Attempt $RETRY_COUNT/$MAX_RETRIES (status: unhealthy)${NC}"
+            echo -e "  ${RED}${WAIT_PROGRESS} (status: unhealthy)${NC}"
         else
-            echo -e "  Attempt $RETRY_COUNT/$MAX_RETRIES (status: $HEALTH_STATUS)..."
+            echo -e "  ${WAIT_PROGRESS} (status: $HEALTH_STATUS)..."
         fi
         sleep $RETRY_INTERVAL
     done
 
-    if [ $RETRY_COUNT -eq $MAX_RETRIES ]; then
-        echo -e "${RED}Error: Container failed to become healthy after $MAX_RETRIES attempts${NC}"
+    if [ "$HEALTH_STATUS" != "healthy" ] && [ "$HEALTH_STATUS" != "none" ]; then
+        WAIT_LIMIT="$MAX_RETRIES attempts"
+        if [ -n "$AXON_HEALTH_TIMEOUT" ]; then
+            WAIT_LIMIT="$AXON_HEALTH_TIMEOUT seconds"
+        fi
+        echo -e "${RED}Error: Container failed to become healthy after ${WAIT_LIMIT}${NC}"
         echo -e "${RED}Final status: $HEALTH_STATUS${NC}"
 
         if [ "$AUTO_ROLLBACK" == "true" ]; then

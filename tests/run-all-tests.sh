@@ -61,6 +61,7 @@ run_test_suite "Extra Services Tests" "test-extra-services.sh"
 run_test_suite "Container Log Tests" "test-logs.sh"
 run_test_suite "Global Lock Tests" "test-global-lock.sh"
 run_test_suite "Dry Run Tests" "test-dry-run.sh"
+run_test_suite "Deploy Timeout Tests" "test-deploy-timeout.sh"
 
 # Summary
 echo -e "${CYAN}╔═══════════════════════════════════════════════════════════════╗${NC}"
