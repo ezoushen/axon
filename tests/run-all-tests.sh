@@ -53,6 +53,7 @@ run_test_suite() {
 }
 
 # Run all test suites
+run_test_suite "Build Platform Tests" "test-build-platform.sh"
 run_test_suite "Port Manager Tests" "test-port-manager.sh"
 run_test_suite "Deployment Flow Tests" "test-deployment-flow.sh"
 run_test_suite "Sync Command Tests" "test-sync-command.sh"

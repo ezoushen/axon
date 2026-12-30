@@ -147,6 +147,16 @@ validate_environment() {
     return 0
 }
 
+# Resolve the SSH destination once, before exporting it back to the environment.
+load_application_server_ssh() {
+    local config_file=$1
+    APPLICATION_SERVER_HOST=$(expand_env_vars "$(parse_yaml_key "servers.application.host" "" "$config_file")")
+    APPLICATION_SERVER_USER=$(expand_env_vars "$(parse_yaml_key "servers.application.user" "" "$config_file")")
+    APPLICATION_SERVER_SSH_KEY=$(parse_yaml_key "servers.application.ssh_key" "" "$config_file")
+    APPLICATION_SERVER_SSH_KEY="${APPLICATION_SERVER_SSH_KEY/#\~/$HOME}"
+    export APPLICATION_SERVER_HOST APPLICATION_SERVER_USER APPLICATION_SERVER_SSH_KEY
+}
+
 # Load complete configuration for an environment
 load_config() {
     local env=$1
@@ -189,10 +199,7 @@ load_config() {
     export SSH_KEY="${SSH_KEY/#\~/$HOME}"
 
     # Application Server config
-    export APPLICATION_SERVER_HOST=$(expand_env_vars "$(parse_yaml_key "servers.application.host" "")")
-    export APPLICATION_SERVER_USER=$(expand_env_vars "$(parse_yaml_key "servers.application.user" "")")
-    export APPLICATION_SERVER_SSH_KEY=$(parse_yaml_key "servers.application.ssh_key" "")
-    export APPLICATION_SERVER_SSH_KEY="${APPLICATION_SERVER_SSH_KEY/#\~/$HOME}"
+    load_application_server_ssh "$CONFIG_FILE"
     export APPLICATION_SERVER_PRIVATE_IP=$(expand_env_vars "$(parse_yaml_key "servers.application.private_ip" "")")
 
     # Environment-specific config
@@ -644,20 +651,26 @@ get_build_args() {
 # Detect CPU architecture on Application Server
 # Returns: "linux/amd64" or "linux/arm64"
 # Defaults to "linux/amd64" if detection fails or for static sites
-get_application_server_arch() {
+get_application_server_arch() (
     local config_file=${1:-$CONFIG_FILE}
-
-    # Default to amd64 for static sites (no application server needed)
-    local product_type=$(get_product_type "$config_file")
-    if [ "$product_type" = "static" ]; then
-        echo "linux/amd64"
-        return 0
+    if [ "${1:-}" = "--loaded" ]; then
+        # build_docker already resolved the server and exported its settings.
+        config_file=$CONFIG_FILE
+    else
+        if is_static_site "$config_file"; then
+            echo "linux/amd64"
+            return 0
+        fi
+        load_application_server_ssh "$config_file"
     fi
 
-    # Get application server connection details
-    local host=$(parse_yaml_key "servers.application.host" "" "$config_file")
-    local user=$(parse_yaml_key "servers.application.ssh_user" "" "$config_file")
-    local ssh_key=$(parse_yaml_key "servers.application.ssh_key" "" "$config_file")
+    local host=$APPLICATION_SERVER_HOST
+    local user=$APPLICATION_SERVER_USER
+    local ssh_key=$APPLICATION_SERVER_SSH_KEY
+    if [ -z "$user" ]; then
+        # Older builds read ssh_user instead of the documented user.
+        user=$(parse_yaml_key "servers.application.ssh_user" "" "$config_file")
+    fi
 
     # Validate required fields
     if [ -z "$host" ] || [ -z "$user" ] || [ -z "$ssh_key" ]; then
@@ -666,15 +679,10 @@ get_application_server_arch() {
         return 0
     fi
 
-    # Expand tilde in SSH key path
-    ssh_key="${ssh_key/#\~/$HOME}"
-
     # Detect architecture via SSH
     local arch_output
-    arch_output=$(ssh -i "$ssh_key" -o ConnectTimeout=10 -o StrictHostKeyChecking=no \
-        "${user}@${host}" "uname -m" 2>/dev/null)
-
-    if [ $? -ne 0 ] || [ -z "$arch_output" ]; then
+    if ! arch_output=$(ssh -i "$ssh_key" -o ConnectTimeout=10 -o BatchMode=yes \
+        -- "${user}@${host}" "uname -m" 2>/dev/null) || [ -z "$arch_output" ]; then
         echo -e "${YELLOW}Warning: Could not detect Application Server architecture, using default linux/amd64${NC}" >&2
         echo "linux/amd64"
         return 0
@@ -693,4 +701,4 @@ get_application_server_arch() {
             echo "linux/amd64"
             ;;
     esac
-}
+)

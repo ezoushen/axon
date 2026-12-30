@@ -244,7 +244,7 @@ build_docker() {
 
     # Detect Application Server architecture for platform flag
     echo -e "${GREEN}Detecting Application Server architecture...${NC}"
-    PLATFORM=$(get_application_server_arch "$CONFIG_FILE")
+    PLATFORM=$(get_application_server_arch --loaded)
     echo -e "Target platform: ${YELLOW}${PLATFORM}${NC}"
     echo ""
 
