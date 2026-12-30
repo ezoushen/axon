@@ -259,6 +259,15 @@ cmd_run() {
     verbose "Executing full pipeline for environment: $ENVIRONMENT"
     validate_config_file
 
+    # The steps below call the scripts directly to capture their output, so a
+    # dry run has to stop here and preview the standalone commands instead.
+    if [ "$DRY_RUN" = true ]; then
+        cmd_build
+        cmd_push
+        cmd_deploy
+        return
+    fi
+
     # Detect product type for appropriate step labels
     PRODUCT_TYPE=$(get_product_type "$CONFIG_FILE")
     if [ "$PRODUCT_TYPE" = "static" ]; then

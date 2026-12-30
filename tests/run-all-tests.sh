@@ -60,6 +60,7 @@ run_test_suite "Sync Command Tests" "test-sync-command.sh"
 run_test_suite "Extra Services Tests" "test-extra-services.sh"
 run_test_suite "Container Log Tests" "test-logs.sh"
 run_test_suite "Global Lock Tests" "test-global-lock.sh"
+run_test_suite "Dry Run Tests" "test-dry-run.sh"
 
 # Summary
 echo -e "${CYAN}╔═══════════════════════════════════════════════════════════════╗${NC}"
