@@ -22,6 +22,7 @@ CONFIG_FILE="${PRODUCT_ROOT}/axon.config.yml"
 ENVIRONMENT=""
 GIT_SHA_ARG=""
 SKIP_GIT=false
+NO_CACHE=false
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -34,12 +35,17 @@ while [[ $# -gt 0 ]]; do
             SKIP_GIT=true
             shift
             ;;
+        --no-cache)
+            NO_CACHE=true
+            shift
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS] <environment> [git-sha]"
             echo ""
             echo "Options:"
             echo "  -c, --config FILE    Specify config file (default: axon.config.yml)"
             echo "  --skip-git           Skip git SHA tag"
+            echo "  --no-cache           Build without Docker cache"
             echo "  -h, --help           Show this help message"
             echo ""
             echo "Arguments:"
@@ -250,6 +256,9 @@ build_docker() {
 
     # Construct docker build command with build args
     BUILD_CMD="docker build"
+    if [ "$NO_CACHE" = true ]; then
+        BUILD_CMD="$BUILD_CMD --no-cache"
+    fi
     BUILD_CMD="$BUILD_CMD --build-arg BUILD_STANDALONE=true"
 
     # Add build args from config

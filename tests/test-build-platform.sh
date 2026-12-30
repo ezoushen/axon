@@ -44,6 +44,13 @@ DOCKER
     assert_contains "$args" "BatchMode=yes"
     if [[ "$args" == *StrictHostKeyChecking=no* ]]; then return 1; fi
     assert_contains "$(cat "$MOCK_DIR/build-args")" " --platform linux/arm64"
+    if grep -q -e --no-cache "$MOCK_DIR/build-args"; then return 1; fi
+}
+
+test_no_cache() {
+    # The argument order that axon run and axon build use.
+    PROJECT_ROOT="$MOCK_DIR" "$SCRIPT_DIR/../cmd/build.sh" --config "$CONFIG_FILE" staging abc1234 --no-cache >/dev/null || return 1
+    assert_contains "$(cat "$MOCK_DIR/build-args")" "^build --no-cache "
 }
 
 test_legacy_user() {
@@ -117,6 +124,7 @@ YAML
 }
 
 run_test "Detect ARM64 using the configured SSH user, host and key" test_detect_arm64
+run_test "Pass --no-cache to docker build" test_no_cache
 run_test "Keep supporting ssh_user in older build configs" test_legacy_user
 run_test "Skip SSH if the host variable is unset" test_missing_host
 run_test "Ignore stdout from a failed SSH probe and warn" test_failed_probe

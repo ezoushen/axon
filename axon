@@ -299,6 +299,9 @@ cmd_run() {
     elif [ -n "$GIT_SHA" ]; then
         build_args+=("$GIT_SHA")
     fi
+    if [ "$NO_CACHE" = true ]; then
+        build_args+=("--no-cache")
+    fi
 
     # Run build and capture output for git SHA extraction while streaming to stdout
     # Use a temporary file to capture output without buffering

@@ -165,6 +165,7 @@ OPTIONS:
   -c, --config FILE    Config file (default: axon.config.yml)
   --skip-git           Don't tag image with git SHA
   --sha <hash>         Use specific git SHA
+  --no-cache           Build without Docker cache
   -f, --force          Force cleanup during deploy
   -h, --help           Show this help
 

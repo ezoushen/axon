@@ -16,7 +16,7 @@ All commands: `axon <command> <environment|--all> [options]`. Global: `-c, --con
 
 | Command | Purpose | Key flags |
 |---|---|---|
-| `axon run <env>` | Full pipeline build → push → deploy (primary command) | `--skip-git`, `--sha <hash>`, `-f/--force` (force cleanup during deploy) |
+| `axon run <env>` | Full pipeline build → push → deploy (primary command) | `--skip-git`, `--sha <hash>`, `--no-cache`, `-f/--force` (force cleanup during deploy) |
 | `axon deploy <env>` | Deploy using image already in registry, zero-downtime | `-f/--force` (cleanup existing containers), `--timeout <seconds>` (health check) |
 | `axon build <env>` | Build Docker image locally | `--skip-git`, `--sha <hash>`, `--no-cache` |
 | `axon push <env>` | Push built image to registry | `--sha <hash>` |
